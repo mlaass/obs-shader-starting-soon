@@ -111,8 +111,9 @@ void main() {
   let accent = (q.get('accent') || '7ee0b5').replace('#', '');
   if (!/^[0-9a-f]{6}$/i.test(accent)) accent = '7ee0b5';
   document.documentElement.style.setProperty('--accent', '#' + accent);
-  document.getElementById('title').textContent = q.get('title') || 'Starting soon';
-  document.getElementById('sub').textContent = q.get('sub') || "Grab a drink. We'll be live in a moment.";
+  // An empty value (e.g. "sub=") hides that line.
+  document.getElementById('title').textContent = q.has('title') ? q.get('title') : 'Starting soon';
+  document.getElementById('sub').textContent = q.has('sub') ? q.get('sub') : "Grab a drink. We'll be live in a moment.";
   const period = Math.max(2, parseFloat(q.get('period')) || 12);
 
   const canvas = document.querySelector('canvas');

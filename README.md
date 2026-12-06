@@ -41,7 +41,7 @@ while the scene is on screen. It is light anyway: one full-screen fragment shade
 | `period` | loop length in seconds | `12` |
 | `t` | freeze at this second (for screenshots) | off |
 
-Spaces in the URL are `%20`. Example with a warmer aurora:
+Spaces in the URL are `%20`. An empty value (`sub=`) hides that line. Example with a warmer aurora:
 `?title=Be%20right%20back&sub=&accent=ffb27e`
 
 ## How the seamless loop works
