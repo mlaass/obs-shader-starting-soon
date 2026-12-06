@@ -1,0 +1,162 @@
+<!doctype html>
+<!--
+  Night Aurora: a free animated "Starting soon" screen for OBS Studio / Streamlabs Desktop.
+  One self-contained file: a WebGL fragment shader for the sky, plain HTML/CSS for the text.
+  MIT licence, see LICENSE. https://github.com/mlaass/obs-shader-starting-soon
+
+  URL parameters (all optional):
+    title   main line            default "Starting soon"
+    sub     second line          default "Grab a drink. We'll be live in a moment."
+    accent  hex colour, no '#'   default 7ee0b5 (aurora green)
+    period  loop length, seconds default 12 (the animation repeats exactly after this)
+    t       freeze at this time  (for screenshots)
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Night Aurora: Starting soon</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #050814; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .text {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center;
+    color: #eef3ff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    text-shadow: 0 2px 24px rgba(0, 0, 0, .55);
+  }
+  h1 { margin: 0; font-size: 7.2vw; font-weight: 600; letter-spacing: .02em; }
+  p  { margin: 1.4vw 0 0; font-size: 1.9vw; opacity: .85; }
+  .rule { width: 6vw; height: .28vw; margin: 0 0 2vw; border-radius: 1vw; background: var(--accent); }
+</style>
+</head>
+<body>
+<canvas></canvas>
+<div class="text">
+  <div class="rule"></div>
+  <h1 id="title"></h1>
+  <p id="sub"></p>
+</div>
+
+<script id="fragment" type="x-shader/x-fragment">
+precision mediump float;
+uniform vec2  u_resolution;
+uniform float u_phase;     // 0..1, wraps once per loop period
+uniform vec3  u_accent;
+#define TAU 6.28318530718
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
+             mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+
+float fbm(vec2 p) {
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 5; i++) { v += a * noise(p); p = p * 2.02 + 13.7; a *= 0.5; }
+  return v;
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_resolution;
+  float aspect = u_resolution.x / u_resolution.y;
+
+  // The seamless-loop trick: never feed raw time into the noise.
+  // Walk a circle instead; after one period you are back where you started.
+  float ang = TAU * u_phase;
+  vec2 loopA = vec2(cos(ang), sin(ang));
+  vec2 loopB = vec2(cos(ang + 2.1), sin(ang + 2.1));
+
+  // Night sky gradient.
+  vec3 col = mix(vec3(0.02, 0.03, 0.08), vec3(0.05, 0.08, 0.20), uv.y);
+
+  // Stars (static grid, each star twinkles with its own phase, also periodic).
+  vec2 g = uv * vec2(120.0 * aspect / 1.78, 68.0);
+  vec2 cell = floor(g);
+  float star = step(0.985, hash(cell)) * (1.0 - smoothstep(0.02, 0.18, length(fract(g) - 0.5)));
+  star *= 0.45 + 0.55 * (0.5 + 0.5 * sin(ang * 2.0 + hash(cell + 7.0) * TAU));
+  col += star * smoothstep(0.25, 0.75, uv.y) * vec3(0.85, 0.9, 1.0);
+
+  // Aurora: two curtains whose centre line is bent by looping noise.
+  for (int k = 0; k < 2; k++) {
+    float fk = float(k);
+    vec2 drift = (k == 0 ? loopA : loopB) * 0.55;
+    float bend = fbm(vec2(uv.x * 2.2 + fk * 4.0, fk) + drift) - 0.5;
+    float centre = 0.62 + fk * 0.08 + bend * 0.32;
+    float d = uv.y - centre;
+    // Bright lower edge, long soft fade upwards: the classic curtain shape.
+    float curtain = exp(-d * d * 260.0) * 0.9 + smoothstep(0.0, 0.25, d) * exp(-d * 7.0) * 0.55 * step(0.0, d);
+    float rays = 0.55 + 0.45 * fbm(vec2(uv.x * 18.0 + fk * 9.0, 0.0) + drift * 2.0);
+    vec3 tint = mix(u_accent, vec3(0.55, 0.35, 0.95), smoothstep(0.0, 0.22, d));
+    col += tint * curtain * rays * (0.75 - fk * 0.25);
+  }
+
+  // Low hills so the screen has a horizon.
+  float hill = 0.16 + 0.05 * fbm(vec2(uv.x * 3.0, 2.0)) + 0.03 * sin(uv.x * 5.0);
+  col = mix(col, vec3(0.01, 0.015, 0.03), smoothstep(hill + 0.004, hill - 0.004, uv.y));
+
+  // Fine grain (periodic too) hides gradient banding on stream encoders.
+  col += (hash(floor(gl_FragCoord.xy * 0.5) + floor(u_phase * 24.0)) - 0.5) * 0.015;
+
+  gl_FragColor = vec4(col, 1.0);
+}
+</script>
+
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  let accent = (q.get('accent') || '7ee0b5').replace('#', '');
+  if (!/^[0-9a-f]{6}$/i.test(accent)) accent = '7ee0b5';
+  document.documentElement.style.setProperty('--accent', '#' + accent);
+  document.getElementById('title').textContent = q.get('title') || 'Starting soon';
+  document.getElementById('sub').textContent = q.get('sub') || "Grab a drink. We'll be live in a moment.";
+  const period = Math.max(2, parseFloat(q.get('period')) || 12);
+
+  const canvas = document.querySelector('canvas');
+  const gl = canvas.getContext('webgl', { antialias: false, preserveDrawingBuffer: true });
+  if (!gl) { document.body.style.background = '#0b1430'; return; }
+
+  const compile = (type, src) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, document.getElementById('fragment').textContent));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'p');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+  const uRes = gl.getUniformLocation(prog, 'u_resolution');
+  const uPhase = gl.getUniformLocation(prog, 'u_phase');
+  gl.uniform3fv(gl.getUniformLocation(prog, 'u_accent'), [0, 2, 4].map(i => parseInt(accent.slice(i, i + 2), 16) / 255));
+
+  function draw(seconds) {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    gl.viewport(0, 0, w, h);
+    gl.uniform2f(uRes, w, h);
+    gl.uniform1f(uPhase, (seconds % period) / period);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }
+  window.drawAt = draw; // handy for frame-by-frame capture
+
+  if (q.has('t')) { draw(parseFloat(q.get('t')) || 0); return; }
+  const start = performance.now();
+  const tick = now => { draw((now - start) / 1000); requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
